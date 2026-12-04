@@ -30,6 +30,7 @@ from typing import Any, Callable
 from . import account, auth, cookies, documents, portfolio, profiles, savings_plans, timeline_detail, transactions
 from .auth import InvalidCredentials, LoginError, RateLimited
 from .client import TrClient
+from .logconfig import configure_from_env as _configure_logging, logger as _log
 from .exceptions import (
     ApiError,
     ChromeNotFound,
@@ -115,6 +116,7 @@ def _emit_ok(data: Any, *, json_mode: bool) -> None:
 
 
 def _emit_err(exc: BaseException, *, json_mode: bool) -> int:
+    _log.error("cli: %s: %s", type(exc).__name__, exc, exc_info=True)
     exit_code = EXIT_GENERIC
     hint: str | None = None
     for cls, code, h in _ERR_TABLE:
@@ -225,17 +227,18 @@ def cmd_auth_import(args: argparse.Namespace) -> Any:
 
 
 def cmd_auth_login(args: argparse.Namespace) -> Any:
-    """Programmatic login: PIN + 4-digit code from TR mobile app push.
+    """Programmatic login. Default: v2 push-approval (approve in the TR app).
 
-    Flow:
+    Flow (v2, default):
       1. Resolve target profile (create if --phone given for a new one).
       2. Resolve PIN (--pin → env TR_API_PIN → interactive prompt).
       3. waf.get_waf_token() launches headless Chromium under our control.
-      4. POST /api/v1/auth/web/login → processId. TR sends a 4-digit code
-         as a push notification to the user's TR mobile app.
-      5. Resolve code (--code → env TR_API_CODE → interactive prompt).
-      6. POST /api/v1/auth/web/login/{processId}/{code} → session cookies.
-      7. Save cookies to the profile and set active.
+      4. POST /api/v2/auth/web/login → the user approves the login in their
+         TR mobile app (no 4-digit code). We poll until APPROVED.
+      5. Save session cookies to the profile and set active.
+
+    `--v1` selects the legacy 4-digit-code flow. DEPRECATED: TR no longer
+    delivers the code (returns 426); kept only as a fallback.
     """
     # 1. Profile
     if args.phone:
@@ -261,8 +264,9 @@ def cmd_auth_login(args: argparse.Namespace) -> Any:
     if not pin:
         raise SystemExit("PIN cannot be empty.")
 
-    # v2 push-approval flow: no code, approve in the TR mobile app.
-    if getattr(args, "v2", False):
+    # v2 push-approval flow (default): no code, approve in the TR mobile app.
+    # `--v1` opts into the deprecated 4-digit-code flow below.
+    if not getattr(args, "v1", False):
         if not args.json_mode:
             sys.stderr.write(
                 "\n📱 Approve the login in your Trade Republic mobile app "
@@ -274,7 +278,7 @@ def cmd_auth_login(args: argparse.Namespace) -> Any:
             profiles.set_active(p.phone)
         return {"phone": p.phone, "cookies_saved": True, "mode": "v2"}
 
-    # 3-6. The v1 flow (legacy; TR now returns 426).
+    # Legacy v1 flow (opt-in via --v1; TR now returns 426, no code arrives).
     def code_provider(init: auth.InitiateResult) -> str:
         # Print the "code sent" announcement to stderr so JSON mode keeps
         # stdout clean — but skip it entirely in --json mode (the dashboard
@@ -591,13 +595,14 @@ def _build_parser() -> argparse.ArgumentParser:
                          "Defaults to the active profile.")
     sp.add_argument("--pin", default=None,
                     help="PIN (omit to be prompted; also reads TR_API_PIN env var).")
-    sp.add_argument("--code", default=None,
-                    help="[v1 only] 4-digit code from the TR mobile-app push "
-                         "(omit to be prompted; also reads TR_API_CODE env var).")
+    sp.add_argument("--v1", action="store_true",
+                    help="Use the legacy v1 login (4-digit code). DEPRECATED: TR no "
+                         "longer delivers the code (returns 426); kept only as a fallback.")
     sp.add_argument("--v2", action="store_true",
-                    help="Use TR's current v2 push-approval login: no 4-digit code — "
-                         "approve the login in the TR mobile app. v1 (default) is "
-                         "deprecated (TR returns 426).")
+                    help="Deprecated no-op: v2 push-approval is now the default.")
+    sp.add_argument("--code", default=None,
+                    help="[--v1 only] 4-digit code from the TR mobile-app push "
+                         "(omit to be prompted; also reads TR_API_CODE env var).")
     sp.add_argument("--name", default=None,
                     help="Display name (only used if creating a new profile).")
     sp.add_argument("--jurisdiction", default=None,
@@ -746,6 +751,7 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_logging()
     parser = _build_parser()
     args = parser.parse_args(argv)
     return _dispatch(args)

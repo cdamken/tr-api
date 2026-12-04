@@ -42,6 +42,7 @@ import certifi  # ships with requests; safe to depend on
 import websockets
 
 from .exceptions import ApiError, SessionExpired
+from .logconfig import logger as _log
 
 WS_URL = "wss://api.traderepublic.com"
 
@@ -87,34 +88,42 @@ class TrWebSocket:
         """Open the WebSocket and send the initial `connect` frame."""
         cookie_header = self._build_cookie_header()
         if not cookie_header:
+            _log.warning("connect: no traderepublic.com cookies in jar")
             raise SessionExpired(
                 "No traderepublic.com cookies to authenticate the WebSocket. "
                 "Re-import cookies from Chrome."
             )
 
         ssl_ctx = ssl.create_default_context(cafile=certifi.where())
-        self._ws = await websockets.connect(
-            WS_URL,
-            ssl=ssl_ctx,
-            additional_headers={"Cookie": cookie_header},
-            user_agent_header=None,  # don't add a `websockets/x.y` UA
-            max_size=2**24,           # 16 MiB; some timeline pages are big
-        )
+        try:
+            self._ws = await websockets.connect(
+                WS_URL,
+                ssl=ssl_ctx,
+                additional_headers={"Cookie": cookie_header},
+                user_agent_header=None,  # don't add a `websockets/x.y` UA
+                max_size=2**24,           # 16 MiB; some timeline pages are big
+            )
+        except Exception:
+            _log.warning("connect: handshake failed", exc_info=True)
+            raise
 
         client_info = {"locale": self.locale, **DEFAULT_CLIENT_INFO}
         await self._ws.send(f"connect {PROTOCOL_VERSION} {json.dumps(client_info)}")
         resp = await self._ws.recv()
         if resp != "connected":
             # Most common cause: cookies rejected. Frame it that way.
+            _log.warning("connect: server rejected session (resp=%r)", resp)
             raise SessionExpired(
                 f"WebSocket auth failed (server said {resp!r}). "
                 "Your cookies are likely expired — re-import from Chrome."
             )
+        _log.debug("connect: session established")
 
     async def close(self) -> None:
         if self._ws is not None:
             await self._ws.close()
             self._ws = None
+            _log.debug("close: session closed")
 
     async def __aenter__(self) -> TrWebSocket:
         await self.connect()
