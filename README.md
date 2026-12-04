@@ -207,6 +207,7 @@ tr-api profiles remove <phone>    # delete a profile entirely
 | `tr_api.transactions` | Paginated timeline fetches: `fetch_all`, `fetch_since(cutoff)`, `fetch_until_id(known_ids)`. Topic: `timelineTransactions`. |
 | `tr_api.exceptions` | Hierarchy: `TrApiError` → `CookieError` / `ProfileError` / `AuthError` / `ApiError`. Specific: `MissingSessionCookies`, `SessionExpired`, `RateLimited`, `InvalidCredentials`. |
 | `tr_api.cli` | `tr-api …` command-line interface. See [docs/cli-contract.md](docs/cli-contract.md). |
+| `tr_api.logconfig` | Operational logging — `logging.getLogger("tr_api")`, silent by default. Set `TR_API_LOG_FILE` (and optionally `TR_API_LOG_LEVEL`, default `INFO`) to get WS connect/disconnect failures, login/refresh attempts, and full tracebacks behind every CLI error — on top of (not instead of) the existing `{ok:false,error,...}` JSON error contract. |
 
 ---
 

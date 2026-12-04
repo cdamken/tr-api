@@ -30,6 +30,7 @@ from typing import Any, Callable
 from . import account, auth, cookies, documents, portfolio, profiles, savings_plans, timeline_detail, transactions
 from .auth import InvalidCredentials, LoginError, RateLimited
 from .client import TrClient
+from .logconfig import configure_from_env as _configure_logging, logger as _log
 from .exceptions import (
     ApiError,
     ChromeNotFound,
@@ -115,6 +116,7 @@ def _emit_ok(data: Any, *, json_mode: bool) -> None:
 
 
 def _emit_err(exc: BaseException, *, json_mode: bool) -> int:
+    _log.error("cli: %s: %s", type(exc).__name__, exc, exc_info=True)
     exit_code = EXIT_GENERIC
     hint: str | None = None
     for cls, code, h in _ERR_TABLE:
@@ -749,6 +751,7 @@ def _dispatch(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_logging()
     parser = _build_parser()
     args = parser.parse_args(argv)
     return _dispatch(args)
