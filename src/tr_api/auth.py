@@ -47,6 +47,7 @@ from . import cookies as _cookies
 from . import waf
 from .client import API_BASE, APP_ORIGIN, DEFAULT_USER_AGENT
 from .exceptions import ApiError, TrApiError
+from .logconfig import logger as _log
 from .profiles import Profile
 
 LOGIN_ENDPOINT = "/api/v1/auth/web/login"
@@ -499,6 +500,7 @@ def web_login_v2(
     the user to approve in the app). Blocks until approved or `timeout`.
     Persists nothing itself — the caller saves the returned cookies.
     """
+    _log.info("web_login_v2: starting for %s", profile.phone)
     device_id = device_id_for(profile)
     session = requests.Session()
     if log:
@@ -508,10 +510,16 @@ def web_login_v2(
         log(f"v2 login: processId={init.process_id[:8]}… — awaiting approval")
     if on_pending:
         on_pending(init)
-    return poll_login_approval(
-        init.process_id, device_id, session=session,
-        timeout=timeout, interval=interval,
-    )
+    try:
+        result = poll_login_approval(
+            init.process_id, device_id, session=session,
+            timeout=timeout, interval=interval,
+        )
+    except Exception:
+        _log.warning("web_login_v2: failed/timed out for %s", profile.phone, exc_info=True)
+        raise
+    _log.info("web_login_v2: approved for %s", profile.phone)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +549,9 @@ def refresh_session(profile: Profile) -> RefreshResult:
     user must re-login — the refresh token chain itself has expired
     or been invalidated.
     """
+    _log.info("refresh_session: starting for %s", profile.phone)
     if not profile.cookies_file.is_file():
+        _log.warning("refresh_session: no cookies file for %s", profile.phone)
         return RefreshResult(
             ok=False, status_code=0, cookies_changed=[],
             error=f"No cookies file at {profile.cookies_file}; run `tr-api auth login` first.",
@@ -569,6 +579,7 @@ def refresh_session(profile: Profile) -> RefreshResult:
         )
 
     if r.status_code != 200:
+        _log.warning("refresh_session: rejected for %s (status=%s)", profile.phone, r.status_code)
         return RefreshResult(
             ok=False,
             status_code=r.status_code,
@@ -581,6 +592,7 @@ def refresh_session(profile: Profile) -> RefreshResult:
     after = {c.name: c.value for c in sess.cookies if c.domain.endswith("traderepublic.com")}
     changed = sorted(name for name, val in after.items() if before.get(name) != val)
     _cookies.save_to_file(after, profile.cookies_file)
+    _log.info("refresh_session: ok for %s (rotated: %s)", profile.phone, changed)
     return RefreshResult(
         ok=True,
         status_code=200,
