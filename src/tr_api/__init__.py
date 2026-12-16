@@ -59,7 +59,7 @@ from .exceptions import (
 from .profiles import Profile
 from .waf import WafToken, WafTokenError
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     # Client
